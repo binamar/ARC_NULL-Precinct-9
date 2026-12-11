@@ -106,21 +106,73 @@ public sealed class CharacterMotionState
 public sealed class CharacterAtlasManager : IDisposable
 {
     private readonly Dictionary<CharacterId, CharacterAtlas> _atlases = new();
+    public bool UsingFallbackSprites { get; private set; }
 
     public void LoadPrologueCast(GraphicsDevice graphicsDevice)
     {
-        // Batch 1 generates full multi-pose cel-shaded grids for the Prologue Demo cast
-        // plus baseline cel-shaded rigs for the remaining cast (expanded in Batch 2).
-        _atlases[CharacterId.KaelVance] = BuildAtlas(graphicsDevice, CharacterId.KaelVance, "Kael Vance", new Color(0, 224, 255));
-        _atlases[CharacterId.Bit] = BuildAtlas(graphicsDevice, CharacterId.Bit, "Bit // Holo-Link", new Color(80, 255, 196));
-        _atlases[CharacterId.OfficerLyra] = BuildAtlas(graphicsDevice, CharacterId.OfficerLyra, "Officer Lyra", new Color(255, 178, 56));
-        _atlases[CharacterId.Bram] = BuildAtlas(graphicsDevice, CharacterId.Bram, "Bram (Dock 4)", new Color(235, 118, 86));
-        _atlases[CharacterId.Fenris] = BuildAtlas(graphicsDevice, CharacterId.Fenris, "Fenris", new Color(172, 128, 255));
-        _atlases[CharacterId.Ignis] = BuildAtlas(graphicsDevice, CharacterId.Ignis, "Ignis", new Color(255, 92, 68));
-        _atlases[CharacterId.Vex] = BuildAtlas(graphicsDevice, CharacterId.Vex, "Vex", new Color(214, 188, 112));
+        UsingFallbackSprites = false;
+        LoadOne(graphicsDevice, CharacterId.KaelVance, "Kael Vance", new Color(0, 224, 255));
+        LoadOne(graphicsDevice, CharacterId.Bit, "Bit // Holo-Link", new Color(80, 255, 196));
+        LoadOne(graphicsDevice, CharacterId.OfficerLyra, "Officer Lyra", new Color(255, 178, 56));
+        LoadOne(graphicsDevice, CharacterId.Bram, "Bram (Dock 4)", new Color(235, 118, 86));
+        LoadOne(graphicsDevice, CharacterId.Fenris, "Fenris", new Color(172, 128, 255));
+        LoadOne(graphicsDevice, CharacterId.Ignis, "Ignis", new Color(255, 92, 68));
+        LoadOne(graphicsDevice, CharacterId.Vex, "Vex", new Color(214, 188, 112));
     }
 
-    public CharacterAtlas Get(CharacterId id) => _atlases[id];
+    private void LoadOne(GraphicsDevice gd, CharacterId id, string name, Color themeColor)
+    {
+        try
+        {
+            _atlases[id] = BuildAtlas(gd, id, name, themeColor);
+        }
+        catch (Exception ex)
+        {
+            Core.CrashDiagnostics.RecordSubsystemError($"CharacterAtlas:{id}", ex);
+            UsingFallbackSprites = true;
+            _atlases[id] = BuildFallbackAtlas(gd, id, name, themeColor);
+        }
+    }
+
+    public CharacterAtlas Get(CharacterId id)
+    {
+        if (_atlases.TryGetValue(id, out CharacterAtlas? atlas))
+            return atlas;
+        return _atlases.Values.First();
+    }
+
+    // TEMP FALLBACK: Pure-C# geometric cel-card spritesheet used only if SkiaSharp pose generation fails.
+    // Replaces SkiaSharp character pose drawing so stage slots still render colored silhouettes per pose.
+    private static CharacterAtlas BuildFallbackAtlas(GraphicsDevice gd, CharacterId id, string name, Color themeColor)
+    {
+        int width = CharacterAtlas.Columns * CharacterAtlas.CellWidth;
+        int height = CharacterAtlas.Rows * CharacterAtlas.CellHeight;
+        Color[] pixels = new Color[width * height];
+
+        for (int p = 0; p < 6; p++)
+        {
+            int col = p % CharacterAtlas.Columns;
+            int row = p / CharacterAtlas.Columns;
+            int baseX = col * CharacterAtlas.CellWidth;
+            int baseY = row * CharacterAtlas.CellHeight;
+
+            Color bodyFill = Color.Lerp(new Color(22, 30, 48), themeColor, 0.25f + p * 0.06f);
+            for (int y = 90; y < CharacterAtlas.CellHeight - 20; y++)
+            {
+                for (int x = 130; x < CharacterAtlas.CellWidth - 130; x++)
+                {
+                    bool isBorder = x < 136 || x >= CharacterAtlas.CellWidth - 136 || y < 96 || y >= CharacterAtlas.CellHeight - 26;
+                    bool isHead = y >= 110 && y <= 230 && x >= 190 && x <= 322;
+                    Color c = isBorder ? themeColor : (isHead ? Color.Lerp(bodyFill, Color.White, 0.22f) : bodyFill);
+                    pixels[(baseY + y) * width + (baseX + x)] = c;
+                }
+            }
+        }
+
+        var tex = new Texture2D(gd, width, height, false, SurfaceFormat.Color);
+        tex.SetData(pixels);
+        return new CharacterAtlas(id, name, themeColor, tex);
+    }
 
     private static CharacterAtlas BuildAtlas(GraphicsDevice gd, CharacterId id, string name, Color themeColor)
     {

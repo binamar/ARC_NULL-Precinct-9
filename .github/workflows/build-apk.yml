@@ -59,8 +59,5 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: ARC_NULL-Precinct9-Android-APK
-          path: |
-            bin/**/publish/*.apk
-            bin/**/*-Signed.apk
-            bin/**/*.apk
+          path: bin/Release/net10.0-android/**/publish/*-Signed.apk
           if-no-files-found: error

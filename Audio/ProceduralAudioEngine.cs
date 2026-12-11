@@ -18,7 +18,7 @@ public sealed class ProceduralAudioEngine : IDisposable
     private const int SamplesPerChunk = 2048; // ~46ms stereo 16-bit PCM chunks
 
     private readonly IReadOnlyList<MusicTrackDefinition> _tracks;
-    private readonly DynamicSoundEffectInstance _musicInstance;
+    private DynamicSoundEffectInstance? _musicInstance;
     private readonly byte[] _pcmBuffer = new byte[SamplesPerChunk * 2 * 2];
 
     private readonly Dictionary<SfxKind, SoundEffect> _sfxBank = new();
@@ -35,6 +35,8 @@ public sealed class ProceduralAudioEngine : IDisposable
     private float _musicVolume = 0.72f;
     private float _sfxVolume = 0.85f;
     private bool _disposed;
+
+    public bool IsAudioFallbackActive { get; private set; }
 
     private struct ActiveVoice
     {
@@ -59,19 +61,28 @@ public sealed class ProceduralAudioEngine : IDisposable
     public MusicTrackDefinition CurrentTrack => _tracks[_trackIndex];
     public bool MusicEnabled
     {
-        get => _musicEnabled;
+        get => _musicEnabled && !IsAudioFallbackActive;
         set
         {
             _musicEnabled = value;
-            if (!_musicEnabled)
+            if (IsAudioFallbackActive || _musicInstance == null) return;
+            try
             {
-                _musicInstance.Pause();
+                if (!_musicEnabled)
+                {
+                    _musicInstance.Pause();
+                }
+                else if (_musicInstance.State != SoundState.Playing)
+                {
+                    SubmitNextChunk();
+                    SubmitNextChunk();
+                    _musicInstance.Play();
+                }
             }
-            else if (_musicInstance.State != SoundState.Playing)
+            catch (Exception ex)
             {
-                SubmitNextChunk();
-                SubmitNextChunk();
-                _musicInstance.Play();
+                Core.CrashDiagnostics.RecordSubsystemError("AudioToggle", ex);
+                IsAudioFallbackActive = true;
             }
         }
     }
@@ -91,22 +102,41 @@ public sealed class ProceduralAudioEngine : IDisposable
     public ProceduralAudioEngine()
     {
         _tracks = MusicTrackDefinitions.CreateAllTracks();
-        _musicInstance = new DynamicSoundEffectInstance(SampleRate, AudioChannels.Stereo);
-        _musicInstance.BufferNeeded += OnBufferNeeded;
-
-        BuildSfxBank();
+        try
+        {
+            _musicInstance = new DynamicSoundEffectInstance(SampleRate, AudioChannels.Stereo);
+            _musicInstance.BufferNeeded += OnBufferNeeded;
+            BuildSfxBank();
+        }
+        catch (Exception ex)
+        {
+            // TEMP FALLBACK: Silent audio mode if DynamicSoundEffectInstance / OpenAL initialization fails on device.
+            // Keeps the visual novel playable without audio hardware crashes.
+            Core.CrashDiagnostics.RecordSubsystemError("AudioInit", ex);
+            IsAudioFallbackActive = true;
+            _musicInstance = null;
+        }
     }
 
     public void StartMusic()
     {
-        if (!_musicEnabled) return;
-        while (_musicInstance.PendingBufferCount < 3)
+        if (!_musicEnabled || IsAudioFallbackActive || _musicInstance == null) return;
+        try
         {
-            SubmitNextChunk();
+            while (_musicInstance.PendingBufferCount < 3)
+            {
+                SubmitNextChunk();
+            }
+            if (_musicInstance.State != SoundState.Playing)
+            {
+                _musicInstance.Play();
+            }
         }
-        if (_musicInstance.State != SoundState.Playing)
+        catch (Exception ex)
         {
-            _musicInstance.Play();
+            // TEMP FALLBACK: Disable dynamic music playback safely on OpenAL errors.
+            Core.CrashDiagnostics.RecordSubsystemError("AudioStartMusic", ex);
+            IsAudioFallbackActive = true;
         }
     }
 
@@ -128,17 +158,33 @@ public sealed class ProceduralAudioEngine : IDisposable
 
     public void PlaySfx(SfxKind kind, float pitchOffset = 0f)
     {
-        if (_sfxVolume <= 0.01f) return;
-        if (_sfxBank.TryGetValue(kind, out SoundEffect? sfx))
+        if (IsAudioFallbackActive || _sfxVolume <= 0.01f) return;
+        try
         {
-            sfx.Play(_sfxVolume, Math.Clamp(pitchOffset, -0.5f, 0.5f), 0f);
+            if (_sfxBank.TryGetValue(kind, out SoundEffect? sfx))
+            {
+                sfx.Play(_sfxVolume, Math.Clamp(pitchOffset, -0.5f, 0.5f), 0f);
+            }
+        }
+        catch (Exception ex)
+        {
+            Core.CrashDiagnostics.RecordSubsystemError("AudioPlaySfx", ex);
+            IsAudioFallbackActive = true;
         }
     }
 
     private void OnBufferNeeded(object? sender, EventArgs e)
     {
-        if (_disposed || !_musicEnabled) return;
-        SubmitNextChunk();
+        if (_disposed || !_musicEnabled || IsAudioFallbackActive || _musicInstance == null) return;
+        try
+        {
+            SubmitNextChunk();
+        }
+        catch (Exception ex)
+        {
+            Core.CrashDiagnostics.RecordSubsystemError("AudioBufferNeeded", ex);
+            IsAudioFallbackActive = true;
+        }
     }
 
     private void SubmitNextChunk()
@@ -302,9 +348,20 @@ public sealed class ProceduralAudioEngine : IDisposable
     public void Dispose()
     {
         _disposed = true;
-        _musicInstance.BufferNeeded -= OnBufferNeeded;
-        _musicInstance.Stop();
-        _musicInstance.Dispose();
+        if (_musicInstance != null)
+        {
+            _musicInstance.BufferNeeded -= OnBufferNeeded;
+            try
+            {
+                _musicInstance.Stop();
+            }
+            catch
+            {
+                // Ignore OpenAL stop exceptions during teardown
+            }
+            _musicInstance.Dispose();
+            _musicInstance = null;
+        }
 
         foreach (SoundEffect sfx in _sfxBank.Values)
         {

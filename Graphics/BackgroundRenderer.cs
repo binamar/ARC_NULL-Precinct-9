@@ -25,6 +25,10 @@ public sealed class BackgroundRenderer : IDisposable
     private readonly RainParticle[] _rainDrops = new RainParticle[90];
     private float _time;
 
+    public bool UsingRenderTargetFallback { get; private set; }
+    public bool UsingShaderFallback { get; private set; }
+    public bool UsingSceneFallback { get; private set; }
+
     public float BarrierStrength { get; set; } = 0.85f;
     public float BarrierXNormalized { get; set; } = 0.68f;
     public float BarrierAlert { get; set; }
@@ -41,31 +45,60 @@ public sealed class BackgroundRenderer : IDisposable
 
     public void Load(GraphicsDevice gd, ContentManager content)
     {
-        _sceneTarget = new RenderTarget2D(gd, Core.ViewportScaler.VirtualWidth, Core.ViewportScaler.VirtualHeight);
-        _barrierTarget = new RenderTarget2D(gd, Core.ViewportScaler.VirtualWidth, Core.ViewportScaler.VirtualHeight);
+        try
+        {
+            _sceneTarget = new RenderTarget2D(gd, Core.ViewportScaler.VirtualWidth, Core.ViewportScaler.VirtualHeight);
+            _barrierTarget = new RenderTarget2D(gd, Core.ViewportScaler.VirtualWidth, Core.ViewportScaler.VirtualHeight);
+        }
+        catch (Exception ex)
+        {
+            // TEMP FALLBACK: Direct backbuffer rendering without offscreen RenderTarget2D if GL FBO creation fails.
+            Core.CrashDiagnostics.RecordSubsystemError("RenderTarget2D", ex);
+            _sceneTarget?.Dispose();
+            _barrierTarget?.Dispose();
+            _sceneTarget = null;
+            _barrierTarget = null;
+            UsingRenderTargetFallback = true;
+        }
 
         try
         {
             _postProcessEffect = content.Load<Effect>("Shaders/ScenePostProcess");
         }
-        catch
+        catch (Exception ex)
         {
+            // TEMP FALLBACK: Skip ScenePostProcess shader if device GLES rejects compiled effect.
+            Core.CrashDiagnostics.RecordSubsystemError("Shader:ScenePostProcess", ex);
             _postProcessEffect = null;
+            UsingShaderFallback = true;
         }
 
         try
         {
             _barrierEffect = content.Load<Effect>("Shaders/BarrierShimmer");
         }
-        catch
+        catch (Exception ex)
         {
+            // TEMP FALLBACK: Skip BarrierShimmer shader if device GLES rejects compiled effect.
+            Core.CrashDiagnostics.RecordSubsystemError("Shader:BarrierShimmer", ex);
             _barrierEffect = null;
+            UsingShaderFallback = true;
         }
 
-        _cachedScenes[BackgroundSceneId.PrecinctHarborGate] = RenderHarborGateScene(gd);
-        _cachedScenes[BackgroundSceneId.GiantHospitalPier] = RenderGiantHospitalScene(gd);
-        _cachedScenes[BackgroundSceneId.InterrogationZero] = RenderInterrogationScene(gd);
-        _rainStreakTex = BuildRainDropTexture(gd);
+        LoadSceneSafe(gd, BackgroundSceneId.PrecinctHarborGate, RenderHarborGateScene, new Color(12, 22, 42), new Color(6, 12, 24));
+        LoadSceneSafe(gd, BackgroundSceneId.GiantHospitalPier, RenderGiantHospitalScene, new Color(18, 34, 52), new Color(8, 16, 28));
+        LoadSceneSafe(gd, BackgroundSceneId.InterrogationZero, RenderInterrogationScene, new Color(16, 20, 32), new Color(8, 10, 18));
+
+        try
+        {
+            _rainStreakTex = BuildRainDropTexture(gd);
+        }
+        catch (Exception ex)
+        {
+            // TEMP FALLBACK: 1x1 cyan rain texture if SkiaSharp rain streak texture fails.
+            Core.CrashDiagnostics.RecordSubsystemError("RainTexture", ex);
+            _rainStreakTex = SkiaTextureFactory.CreateSolidPixel(gd);
+        }
 
         var rng = new Random(90210);
         for (int i = 0; i < _rainDrops.Length; i++)
@@ -79,6 +112,39 @@ public sealed class BackgroundRenderer : IDisposable
                 Alpha = 0.16f + rng.NextSingle() * 0.25f
             };
         }
+    }
+
+    private void LoadSceneSafe(GraphicsDevice gd, BackgroundSceneId id, Func<GraphicsDevice, Texture2D> builder, Color topColor, Color bottomColor)
+    {
+        try
+        {
+            _cachedScenes[id] = builder(gd);
+        }
+        catch (Exception ex)
+        {
+            // TEMP FALLBACK: Pure-C# gradient backdrop if SkiaSharp background painting fails.
+            Core.CrashDiagnostics.RecordSubsystemError($"Scene:{id}", ex);
+            UsingSceneFallback = true;
+            _cachedScenes[id] = BuildFallbackGradientScene(gd, topColor, bottomColor);
+        }
+    }
+
+    private static Texture2D BuildFallbackGradientScene(GraphicsDevice gd, Color topColor, Color bottomColor)
+    {
+        const int w = 64;
+        const int h = 64;
+        Color[] data = new Color[w * h];
+        for (int y = 0; y < h; y++)
+        {
+            Color row = Color.Lerp(topColor, bottomColor, y / (float)(h - 1));
+            for (int x = 0; x < w; x++)
+            {
+                data[y * w + x] = row;
+            }
+        }
+        var tex = new Texture2D(gd, w, h, false, SurfaceFormat.Color);
+        tex.SetData(data);
+        return tex;
     }
 
     public void Update(float dt)
@@ -99,6 +165,8 @@ public sealed class BackgroundRenderer : IDisposable
         }
     }
 
+    public bool HasRenderTarget => _sceneTarget != null;
+
     public void BeginSceneCapture(GraphicsDevice gd)
     {
         if (_sceneTarget != null)
@@ -112,7 +180,10 @@ public sealed class BackgroundRenderer : IDisposable
     {
         if (_cachedScenes.TryGetValue(sceneId, out Texture2D? tex))
         {
-            spriteBatch.Draw(tex, cameraShakeOffset, Color.White);
+            spriteBatch.Draw(
+                tex,
+                new Rectangle((int)cameraShakeOffset.X, (int)cameraShakeOffset.Y, Core.ViewportScaler.VirtualWidth, Core.ViewportScaler.VirtualHeight),
+                Color.White);
         }
 
         if (_rainStreakTex != null && sceneId != BackgroundSceneId.InterrogationZero)
@@ -138,40 +209,62 @@ public sealed class BackgroundRenderer : IDisposable
         if (_sceneTarget == null || _barrierTarget == null || _barrierEffect == null || BarrierStrength <= 0.01f)
             return;
 
-        gd.SetRenderTarget(_barrierTarget);
-        gd.Clear(Color.Transparent);
+        try
+        {
+            gd.SetRenderTarget(_barrierTarget);
+            gd.Clear(Color.Transparent);
 
-        _barrierEffect.Parameters["Time"]?.SetValue(_time);
-        _barrierEffect.Parameters["BarrierStrength"]?.SetValue(BarrierStrength);
-        _barrierEffect.Parameters["BarrierX"]?.SetValue(BarrierXNormalized);
-        _barrierEffect.Parameters["PulseFreq"]?.SetValue(5.5f);
+            _barrierEffect.Parameters["Time"]?.SetValue(_time);
+            _barrierEffect.Parameters["BarrierStrength"]?.SetValue(BarrierStrength);
+            _barrierEffect.Parameters["BarrierX"]?.SetValue(BarrierXNormalized);
+            _barrierEffect.Parameters["PulseFreq"]?.SetValue(5.5f);
 
-        spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.Opaque, effect: _barrierEffect);
-        spriteBatch.Draw(_sceneTarget, Vector2.Zero, Color.White);
-        spriteBatch.End();
+            spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.Opaque, effect: _barrierEffect);
+            spriteBatch.Draw(_sceneTarget, Vector2.Zero, Color.White);
+            spriteBatch.End();
 
-        // Swap rendered barrier output back into _sceneTarget
-        (_sceneTarget, _barrierTarget) = (_barrierTarget, _sceneTarget);
+            (_sceneTarget, _barrierTarget) = (_barrierTarget, _sceneTarget);
+        }
+        catch (Exception ex)
+        {
+            Core.CrashDiagnostics.RecordSubsystemError("BarrierPass", ex);
+            _barrierEffect = null;
+            UsingShaderFallback = true;
+        }
     }
 
     public void CompositeToScreen(GraphicsDevice gd, SpriteBatch spriteBatch, Core.ViewportScaler scaler, bool isOutdoorRain)
     {
         gd.SetRenderTarget(null);
-        gd.Clear(Color.Black);
-
         if (_sceneTarget == null) return;
+
+        gd.Clear(Color.Black);
 
         if (_postProcessEffect != null)
         {
-            _postProcessEffect.Parameters["Time"]?.SetValue(_time);
-            _postProcessEffect.Parameters["BloomIntensity"]?.SetValue(0.32f);
-            _postProcessEffect.Parameters["RainTint"]?.SetValue(isOutdoorRain ? 1.0f : 0.25f);
-            _postProcessEffect.Parameters["FlashAmount"]?.SetValue(FlashAmount);
-            _postProcessEffect.Parameters["BarrierAlert"]?.SetValue(BarrierAlert);
-            _postProcessEffect.Parameters["Resolution"]?.SetValue(new Vector2(Core.ViewportScaler.VirtualWidth, Core.ViewportScaler.VirtualHeight));
+            try
+            {
+                _postProcessEffect.Parameters["Time"]?.SetValue(_time);
+                _postProcessEffect.Parameters["BloomIntensity"]?.SetValue(0.32f);
+                _postProcessEffect.Parameters["RainTint"]?.SetValue(isOutdoorRain ? 1.0f : 0.25f);
+                _postProcessEffect.Parameters["FlashAmount"]?.SetValue(FlashAmount);
+                _postProcessEffect.Parameters["BarrierAlert"]?.SetValue(BarrierAlert);
+                _postProcessEffect.Parameters["Resolution"]?.SetValue(new Vector2(Core.ViewportScaler.VirtualWidth, Core.ViewportScaler.VirtualHeight));
+
+                spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.Opaque, SamplerState.LinearClamp, null, null, _postProcessEffect);
+                spriteBatch.Draw(_sceneTarget, scaler.DestinationRect, Color.White);
+                spriteBatch.End();
+                return;
+            }
+            catch (Exception ex)
+            {
+                Core.CrashDiagnostics.RecordSubsystemError("PostProcessPass", ex);
+                _postProcessEffect = null;
+                UsingShaderFallback = true;
+            }
         }
 
-        spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.Opaque, SamplerState.LinearClamp, null, null, _postProcessEffect);
+        spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.LinearClamp);
         spriteBatch.Draw(_sceneTarget, scaler.DestinationRect, Color.White);
         spriteBatch.End();
     }

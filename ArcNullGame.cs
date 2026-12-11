@@ -10,6 +10,9 @@ namespace ArcNull;
 
 public sealed class ArcNullGame : Game
 {
+    // Diagnostic isolation switch: set true to bypass LoadContent and render CornflowerBlue only.
+    private const bool IsolationColorTestMode = false;
+
     private readonly GraphicsDeviceManager _graphics;
     private SpriteBatch? _spriteBatch;
 
@@ -50,15 +53,15 @@ public sealed class ArcNullGame : Game
     private float _autoAdvanceTimer;
     private float _cameraShakeTimer;
     private float _elapsed;
+    private bool _firstDrawLogged;
+    private string _fallbackBanner = string.Empty;
 
     public ArcNullGame()
     {
         _graphics = new GraphicsDeviceManager(this)
         {
             IsFullScreen = true,
-            SupportedOrientations = DisplayOrientation.LandscapeLeft | DisplayOrientation.LandscapeRight,
-            PreferredBackBufferWidth = 1920,
-            PreferredBackBufferHeight = 1080
+            SupportedOrientations = DisplayOrientation.LandscapeLeft | DisplayOrientation.LandscapeRight
         };
         Content.RootDirectory = "Content";
         IsMouseVisible = true;
@@ -66,39 +69,103 @@ public sealed class ArcNullGame : Game
 
     protected override void Initialize()
     {
-        _scaler.Update(GraphicsDevice);
-        base.Initialize();
+        try
+        {
+            CrashDiagnostics.LogStep("[05] Initialize start");
+            _scaler.Update(GraphicsDevice);
+            base.Initialize();
+            CrashDiagnostics.LogStep("[05b] Initialize complete");
+        }
+        catch (Exception ex)
+        {
+            CrashDiagnostics.RecordException("ArcNullGame.Initialize", ex);
+            throw;
+        }
     }
 
     protected override void LoadContent()
     {
-        _spriteBatch = new SpriteBatch(GraphicsDevice);
+        try
+        {
+            CrashDiagnostics.LogStep("[06] LoadContent start");
+            _spriteBatch = new SpriteBatch(GraphicsDevice);
 
-        _pixel = SkiaTextureFactory.CreateSolidPixel(GraphicsDevice);
-        _bodyFont = BitmapFontAtlas.Bake(GraphicsDevice, 32f, bold: false);
-        _titleFont = BitmapFontAtlas.Bake(GraphicsDevice, 36f, bold: true);
+            if (IsolationColorTestMode)
+            {
+                CrashDiagnostics.LogStep("[06b] IsolationColorTestMode active - skipping asset load");
+                return;
+            }
 
-        _characterAtlases = new CharacterAtlasManager();
-        _characterAtlases.LoadPrologueCast(GraphicsDevice);
+            CrashDiagnostics.LogStep("[07] Creating 1x1 pixel texture");
+            _pixel = SkiaTextureFactory.CreateSolidPixel(GraphicsDevice);
 
-        _backgroundRenderer = new BackgroundRenderer();
-        _backgroundRenderer.Load(GraphicsDevice, Content);
+            CrashDiagnostics.LogStep("[08] Baking BitmapFontAtlas (SkiaSharp)");
+            var fallbackNotes = new List<string>();
+            try
+            {
+                _bodyFont = BitmapFontAtlas.Bake(GraphicsDevice, 32f, bold: false);
+                _titleFont = BitmapFontAtlas.Bake(GraphicsDevice, 36f, bold: true);
+            }
+            catch (Exception ex)
+            {
+                // TEMP FALLBACK: Use pure-C# 5x7 pixel font if SkiaSharp font baking fails on device.
+                CrashDiagnostics.RecordSubsystemError("BitmapFontAtlas", ex);
+                _bodyFont?.Dispose();
+                _titleFont?.Dispose();
+                _bodyFont = BitmapFontAtlas.CreateFallbackPixelFont(GraphicsDevice, 32f);
+                _titleFont = BitmapFontAtlas.CreateFallbackPixelFont(GraphicsDevice, 36f);
+                fallbackNotes.Add("Fallback Fonts");
+            }
 
-        _audioEngine = new ProceduralAudioEngine();
-        AudioSettingsData audioSettings = _saveSystem.LoadAudioSettings();
-        _audioEngine.MusicEnabled = audioSettings.MusicEnabled;
-        _audioEngine.MusicVolume = audioSettings.MusicVolume;
-        _audioEngine.SfxVolume = audioSettings.SfxVolume;
-        _audioEngine.SelectTrack(audioSettings.SelectedTrackIndex);
-        _audioEngine.StartMusic();
+            CrashDiagnostics.LogStep("[09] Loading CharacterAtlasManager");
+            _characterAtlases = new CharacterAtlasManager();
+            _characterAtlases.LoadPrologueCast(GraphicsDevice);
+            if (_characterAtlases.UsingFallbackSprites)
+            {
+                fallbackNotes.Add("Fallback Sprites");
+            }
 
-        _hud = new InvestigationHud(_pixel, _bodyFont, _titleFont);
+            CrashDiagnostics.LogStep("[10] Loading BackgroundRenderer & Shaders");
+            _backgroundRenderer = new BackgroundRenderer();
+            _backgroundRenderer.Load(GraphicsDevice, Content);
+            if (_backgroundRenderer.UsingRenderTargetFallback) fallbackNotes.Add("No RenderTarget");
+            if (_backgroundRenderer.UsingShaderFallback) fallbackNotes.Add("No Shaders");
+            if (_backgroundRenderer.UsingSceneFallback) fallbackNotes.Add("Simple BG");
 
-        _evidenceCatalog = PrologueDemoScript.BuildEvidenceCatalog();
-        _rulesCatalog = PrologueDemoScript.BuildRulesCatalog();
-        _storyNodes = PrologueDemoScript.BuildPrologueNodes();
+            CrashDiagnostics.LogStep("[11] Initializing ProceduralAudioEngine");
+            _audioEngine = new ProceduralAudioEngine();
+            AudioSettingsData audioSettings = _saveSystem.LoadAudioSettings();
+            _audioEngine.MusicEnabled = audioSettings.MusicEnabled;
+            _audioEngine.MusicVolume = audioSettings.MusicVolume;
+            _audioEngine.SfxVolume = audioSettings.SfxVolume;
+            _audioEngine.SelectTrack(audioSettings.SelectedTrackIndex);
+            _audioEngine.StartMusic();
+            if (_audioEngine.IsAudioFallbackActive)
+            {
+                fallbackNotes.Add("Audio Off");
+            }
 
-        StartPrologueDemo();
+            CrashDiagnostics.LogStep("[12] Building InvestigationHud & Narrative");
+            _hud = new InvestigationHud(_pixel, _bodyFont, _titleFont);
+
+            _evidenceCatalog = PrologueDemoScript.BuildEvidenceCatalog();
+            _rulesCatalog = PrologueDemoScript.BuildRulesCatalog();
+            _storyNodes = PrologueDemoScript.BuildPrologueNodes();
+
+            if (fallbackNotes.Count > 0)
+            {
+                _fallbackBanner = "TEMP MODE: " + string.Join(" | ", fallbackNotes);
+            }
+
+            CrashDiagnostics.LogStep("[13] Starting Prologue Demo");
+            StartPrologueDemo();
+            CrashDiagnostics.LogStep("[13b] LoadContent complete");
+        }
+        catch (Exception ex)
+        {
+            CrashDiagnostics.RecordException("ArcNullGame.LoadContent", ex);
+            throw;
+        }
     }
 
     private void StartPrologueDemo()
@@ -208,170 +275,220 @@ public sealed class ArcNullGame : Game
 
     protected override void Update(GameTime gameTime)
     {
-        float dt = MathF.Min(0.05f, (float)gameTime.ElapsedGameTime.TotalSeconds);
-        _elapsed += dt;
-
-        _scaler.Update(GraphicsDevice);
-        _input.Update(_scaler);
-        _backgroundRenderer?.Update(dt);
-        _hud?.Update(dt);
-
-        if (_cameraShakeTimer > 0f)
+        try
         {
-            _cameraShakeTimer = MathF.Max(0f, _cameraShakeTimer - dt);
-        }
-
-        foreach (CharacterMotionState slot in _stageSlots.Values)
-        {
-            slot.Update(dt, slot.IsSpeaking ? 1.25f : 0.85f);
-        }
-
-        int totalChars = _wrappedDialogue.Length;
-        bool typingComplete = _visibleChars >= totalChars;
-
-        if (!typingComplete && _hud?.Modal == ActiveModal.None)
-        {
-            _typewriterTimer += dt * 46f;
-            int nextChars = Math.Min(totalChars, (int)_typewriterTimer);
-            if (nextChars > _visibleChars)
+            if (IsolationColorTestMode)
             {
-                _visibleChars = nextChars;
-                _blipAccumulator += dt;
-                if (_blipAccumulator > 0.065f)
+                base.Update(gameTime);
+                return;
+            }
+
+            float dt = MathF.Min(0.05f, (float)gameTime.ElapsedGameTime.TotalSeconds);
+            _elapsed += dt;
+
+            _scaler.Update(GraphicsDevice);
+            _input.Update(_scaler);
+            _backgroundRenderer?.Update(dt);
+            _hud?.Update(dt);
+
+            if (_cameraShakeTimer > 0f)
+            {
+                _cameraShakeTimer = MathF.Max(0f, _cameraShakeTimer - dt);
+            }
+
+            foreach (CharacterMotionState slot in _stageSlots.Values)
+            {
+                slot.Update(dt, slot.IsSpeaking ? 1.25f : 0.85f);
+            }
+
+            int totalChars = _wrappedDialogue.Length;
+            bool typingComplete = _visibleChars >= totalChars;
+
+            if (!typingComplete && _hud?.Modal == ActiveModal.None)
+            {
+                _typewriterTimer += dt * 46f;
+                int nextChars = Math.Min(totalChars, (int)_typewriterTimer);
+                if (nextChars > _visibleChars)
                 {
-                    _blipAccumulator = 0f;
-                    float pitch = _currentNode.SpeakerId switch
+                    _visibleChars = nextChars;
+                    _blipAccumulator += dt;
+                    if (_blipAccumulator > 0.065f)
                     {
-                        CharacterId.Bit => 0.24f,
-                        CharacterId.OfficerLyra => 0.14f,
-                        CharacterId.Bram => -0.26f,
-                        _ => -0.05f
-                    };
-                    _audioEngine?.PlaySfx(SfxKind.DialogueBlip, pitch);
+                        _blipAccumulator = 0f;
+                        float pitch = _currentNode.SpeakerId switch
+                        {
+                            CharacterId.Bit => 0.24f,
+                            CharacterId.OfficerLyra => 0.14f,
+                            CharacterId.Bram => -0.26f,
+                            _ => -0.05f
+                        };
+                        _audioEngine?.PlaySfx(SfxKind.DialogueBlip, pitch);
+                    }
+                }
+                typingComplete = _visibleChars >= totalChars;
+            }
+            else if (typingComplete && (_hud?.AutoAdvance ?? false) && _hud.Modal == ActiveModal.None &&
+                     !_currentNode.IsEnding && _currentNode.Choices.Count == 0)
+            {
+                _autoAdvanceTimer += dt;
+                if (_autoAdvanceTimer > 2.2f && !string.IsNullOrEmpty(_currentNode.NextNodeId))
+                {
+                    EnterNode(_currentNode.NextNodeId);
                 }
             }
-            typingComplete = _visibleChars >= totalChars;
-        }
-        else if (typingComplete && (_hud?.AutoAdvance ?? false) && _hud.Modal == ActiveModal.None &&
-                 !_currentNode.IsEnding && _currentNode.Choices.Count == 0)
-        {
-            _autoAdvanceTimer += dt;
-            if (_autoAdvanceTimer > 2.2f && !string.IsNullOrEmpty(_currentNode.NextNodeId))
+
+            if (_hud != null && _audioEngine != null)
             {
-                EnterNode(_currentNode.NextNodeId);
-            }
-        }
-
-        if (_hud != null && _audioEngine != null)
-        {
-            _hud.HandleInput(
-                _input,
-                _currentNode,
-                typingComplete,
-                _collectedEvidence,
-                _flags,
-                _audioEngine,
-                _saveSystem,
-                completeTyping: () => _visibleChars = _wrappedDialogue.Length,
-                advanceNext: () =>
-                {
-                    if (!string.IsNullOrEmpty(_currentNode.NextNodeId))
+                _hud.HandleInput(
+                    _input,
+                    _currentNode,
+                    typingComplete,
+                    _collectedEvidence,
+                    _flags,
+                    _audioEngine,
+                    _saveSystem,
+                    completeTyping: () => _visibleChars = _wrappedDialogue.Length,
+                    advanceNext: () =>
                     {
-                        EnterNode(_currentNode.NextNodeId);
-                    }
-                },
-                selectChoice: option =>
-                {
-                    if (!string.IsNullOrEmpty(option.SetFlag)) _flags[option.SetFlag] = true;
-                    if (!string.IsNullOrEmpty(option.GrantEvidenceId) && _collectedEvidence.Add(option.GrantEvidenceId))
-                    {
-                        if (_evidenceCatalog.TryGetValue(option.GrantEvidenceId, out EvidenceItem? ev))
+                        if (!string.IsNullOrEmpty(_currentNode.NextNodeId))
                         {
-                            _hud.ShowToast($"NEW EVIDENCE: {ev.Title}");
-                            _audioEngine.PlaySfx(SfxKind.EvidenceChime);
+                            EnterNode(_currentNode.NextNodeId);
                         }
-                    }
-                    EnterNode(option.NextNodeId);
-                },
-                restartDemo: StartPrologueDemo,
-                onSaveSlot: slot =>
-                {
-                    _saveSystem.SaveSlot(slot, new SaveData
+                    },
+                    selectChoice: option =>
                     {
-                        StoryId = _currentNode.StoryId,
-                        NodeId = _currentNode.Id,
-                        LocationName = _currentNode.LocationName,
-                        CollectedEvidenceIds = _collectedEvidence.ToList(),
-                        UnlockedRuleIds = _unlockedRules.ToList(),
-                        Flags = new Dictionary<string, bool>(_flags),
-                        SelectedTrackIndex = _audioEngine.CurrentTrackIndex
+                        if (!string.IsNullOrEmpty(option.SetFlag)) _flags[option.SetFlag] = true;
+                        if (!string.IsNullOrEmpty(option.GrantEvidenceId) && _collectedEvidence.Add(option.GrantEvidenceId))
+                        {
+                            if (_evidenceCatalog.TryGetValue(option.GrantEvidenceId, out EvidenceItem? ev))
+                            {
+                                _hud.ShowToast($"NEW EVIDENCE: {ev.Title}");
+                                _audioEngine.PlaySfx(SfxKind.EvidenceChime);
+                            }
+                        }
+                        EnterNode(option.NextNodeId);
+                    },
+                    restartDemo: StartPrologueDemo,
+                    onSaveSlot: slot =>
+                    {
+                        _saveSystem.SaveSlot(slot, new SaveData
+                        {
+                            StoryId = _currentNode.StoryId,
+                            NodeId = _currentNode.Id,
+                            LocationName = _currentNode.LocationName,
+                            CollectedEvidenceIds = _collectedEvidence.ToList(),
+                            UnlockedRuleIds = _unlockedRules.ToList(),
+                            Flags = new Dictionary<string, bool>(_flags),
+                            SelectedTrackIndex = _audioEngine.CurrentTrackIndex
+                        });
+                    },
+                    onLoadSlot: slot =>
+                    {
+                        SaveData? loaded = _saveSystem.LoadSlot(slot);
+                        if (loaded == null) return;
+                        _collectedEvidence.Clear();
+                        foreach (string e in loaded.CollectedEvidenceIds) _collectedEvidence.Add(e);
+                        _unlockedRules.Clear();
+                        foreach (string r in loaded.UnlockedRuleIds) _unlockedRules.Add(r);
+                        _flags.Clear();
+                        foreach (var kv in loaded.Flags) _flags[kv.Key] = kv.Value;
+                        _audioEngine.SelectTrack(loaded.SelectedTrackIndex);
+                        EnterNode(loaded.NodeId);
                     });
-                },
-                onLoadSlot: slot =>
-                {
-                    SaveData? loaded = _saveSystem.LoadSlot(slot);
-                    if (loaded == null) return;
-                    _collectedEvidence.Clear();
-                    foreach (string e in loaded.CollectedEvidenceIds) _collectedEvidence.Add(e);
-                    _unlockedRules.Clear();
-                    foreach (string r in loaded.UnlockedRuleIds) _unlockedRules.Add(r);
-                    _flags.Clear();
-                    foreach (var kv in loaded.Flags) _flags[kv.Key] = kv.Value;
-                    _audioEngine.SelectTrack(loaded.SelectedTrackIndex);
-                    EnterNode(loaded.NodeId);
-                });
-        }
+            }
 
-        base.Update(gameTime);
+            base.Update(gameTime);
+        }
+        catch (Exception ex)
+        {
+            CrashDiagnostics.RecordException("ArcNullGame.Update", ex);
+            throw;
+        }
     }
 
     protected override void Draw(GameTime gameTime)
     {
-        if (_spriteBatch == null || _backgroundRenderer == null || _characterAtlases == null || _hud == null || _pixel == null)
+        try
         {
+            if (IsolationColorTestMode)
+            {
+                GraphicsDevice.Clear(Color.CornflowerBlue);
+                if (!_firstDrawLogged)
+                {
+                    _firstDrawLogged = true;
+                    CrashDiagnostics.LogStep("[14] First Draw Complete");
+                }
+                base.Draw(gameTime);
+                return;
+            }
+
+            if (_spriteBatch == null || _backgroundRenderer == null || _characterAtlases == null || _hud == null || _pixel == null)
+            {
+                GraphicsDevice.Clear(new Color(8, 12, 22));
+                base.Draw(gameTime);
+                return;
+            }
+
+            Vector2 cameraShake = _cameraShakeTimer > 0f
+                ? new Vector2(MathF.Sin(_elapsed * 75f) * 10f, MathF.Cos(_elapsed * 62f) * 7f)
+                : Vector2.Zero;
+
+            if (_backgroundRenderer.HasRenderTarget)
+            {
+                _backgroundRenderer.BeginSceneCapture(GraphicsDevice);
+                _spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp);
+                _backgroundRenderer.DrawBackgroundLayer(_spriteBatch, _currentNode.Scene, cameraShake);
+                DrawStageCharacters(_spriteBatch, cameraShake);
+                _spriteBatch.End();
+
+                _backgroundRenderer.ApplyBarrierPassIfActive(GraphicsDevice, _spriteBatch);
+
+                bool isRainScene = _currentNode.Scene != BackgroundSceneId.InterrogationZero;
+                _backgroundRenderer.CompositeToScreen(GraphicsDevice, _spriteBatch, _scaler, isRainScene);
+            }
+            else
+            {
+                // TEMP FALLBACK: Draw background and stage directly to screen when RenderTarget2D is disabled.
+                GraphicsDevice.Clear(Color.Black);
+                _spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, null, null, null, _scaler.TransformMatrix);
+                _backgroundRenderer.DrawBackgroundLayer(_spriteBatch, _currentNode.Scene, cameraShake);
+                DrawStageCharacters(_spriteBatch, cameraShake);
+                _spriteBatch.End();
+            }
+
+            _spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, null, null, null, _scaler.TransformMatrix);
+            bool typingComplete = _visibleChars >= _wrappedDialogue.Length;
+            _hud.Draw(
+                _spriteBatch,
+                _currentNode,
+                _wrappedDialogue,
+                _visibleChars,
+                typingComplete,
+                _collectedEvidence,
+                _unlockedRules,
+                _evidenceCatalog,
+                _rulesCatalog,
+                _flags,
+                _backlog,
+                _audioEngine!,
+                _saveSystem,
+                _input,
+                _fallbackBanner);
+            _spriteBatch.End();
+
+            if (!_firstDrawLogged)
+            {
+                _firstDrawLogged = true;
+                CrashDiagnostics.LogStep("[14] First Draw Complete");
+            }
+
             base.Draw(gameTime);
-            return;
         }
-
-        Vector2 cameraShake = _cameraShakeTimer > 0f
-            ? new Vector2(MathF.Sin(_elapsed * 75f) * 10f, MathF.Cos(_elapsed * 62f) * 7f)
-            : Vector2.Zero;
-
-        // 1. Render cel-shaded scene + character pose grids into RenderTarget2D
-        _backgroundRenderer.BeginSceneCapture(GraphicsDevice);
-        _spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp);
-        _backgroundRenderer.DrawBackgroundLayer(_spriteBatch, _currentNode.Scene, cameraShake);
-        DrawStageCharacters(_spriteBatch, cameraShake);
-        _spriteBatch.End();
-
-        // 2. Apply Police Anti-Magic Barrier Shimmer Shader pass if active
-        _backgroundRenderer.ApplyBarrierPassIfActive(GraphicsDevice, _spriteBatch);
-
-        // 3. Composite scene with unified ScenePostProcess shader to screen
-        bool isRainScene = _currentNode.Scene != BackgroundSceneId.InterrogationZero;
-        _backgroundRenderer.CompositeToScreen(GraphicsDevice, _spriteBatch, _scaler, isRainScene);
-
-        // 4. Draw crisp 1920x1080 Landscape UI HUD on top
-        _spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, null, null, null, _scaler.TransformMatrix);
-        bool typingComplete = _visibleChars >= _wrappedDialogue.Length;
-        _hud.Draw(
-            _spriteBatch,
-            _currentNode,
-            _wrappedDialogue,
-            _visibleChars,
-            typingComplete,
-            _collectedEvidence,
-            _unlockedRules,
-            _evidenceCatalog,
-            _rulesCatalog,
-            _flags,
-            _backlog,
-            _audioEngine!,
-            _saveSystem,
-            _input);
-        _spriteBatch.End();
-
-        base.Draw(gameTime);
+        catch (Exception ex)
+        {
+            CrashDiagnostics.RecordException("ArcNullGame.Draw", ex);
+            throw;
+        }
     }
 
     private void DrawStageCharacters(SpriteBatch sb, Vector2 cameraShake)
@@ -421,7 +538,6 @@ public sealed class ArcNullGame : Game
         CharacterAtlas atlas = _characterAtlases.Get(state.Character.Value);
         Rectangle src = atlas.GetSourceRect(state.Pose);
 
-        // Angled holographic phone projection frame floating above Kael's handset
         int fx = 550 + (int)(state.OffsetX * 0.3f + cameraShake.X);
         int fy = 148 + (int)(MathF.Sin(state.BreathPhase * 1.4f) * 6f + cameraShake.Y);
         var frameRect = new Rectangle(fx, fy, 330, 420);

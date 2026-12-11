@@ -275,7 +275,8 @@ public sealed class InvestigationHud
         IReadOnlyList<(string Speaker, string Text)> backlog,
         ProceduralAudioEngine audio,
         SaveSystem saveSystem,
-        InputManager input)
+        InputManager input,
+        string? fallbackBanner = null)
     {
         DrawTopBar(sb, node, collectedEvidence.Count, audio, input);
         DrawDialoguePanel(sb, node, wrappedText, visibleChars, isTypingComplete, audio, input);
@@ -293,6 +294,13 @@ public sealed class InvestigationHud
         if (!string.IsNullOrEmpty(ToastMessage))
         {
             DrawToast(sb, ToastMessage);
+        }
+
+        if (!string.IsNullOrEmpty(fallbackBanner))
+        {
+            var badge = new Rectangle(40, 94, 620, 38);
+            DrawCelPanel(sb, badge, new Color(56, 26, 18, 224), new Color(255, 178, 56), 2);
+            _bodyFont.DrawText(sb, fallbackBanner, new Vector2(54, 102), new Color(255, 220, 140), 0.54f);
         }
     }
 
