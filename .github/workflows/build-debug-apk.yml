@@ -1,0 +1,62 @@
+name: Build Android Debug APK (diagnostic)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android-debug-apk:
+    runs-on: windows-latest
+
+    env:
+      PROJECT_PATH: 'ARC_NULL.Android.csproj'
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Verify Pinned .NET SDK
+        run: dotnet --version
+
+      - name: Install .NET Android Workload
+        run: dotnet workload install android
+
+      - name: Restore Local .NET Tools (MGCB)
+        run: dotnet tool restore
+
+      - name: Restore NuGet Packages
+        run: dotnet restore ${{ env.PROJECT_PATH }}
+
+      # Debug build that runs standalone on the phone:
+      # assemblies embedded in the APK (no Fast Deployment), no trimming, no AOT.
+      - name: Build Debug APK
+        run: >
+          dotnet build ${{ env.PROJECT_PATH }}
+          -c Debug
+          -f net10.0-android
+          -p:AndroidPackageFormat=apk
+          -p:EmbedAssembliesIntoApk=true
+          -p:AndroidUseSharedRuntime=false
+          -p:PublishTrimmed=false
+          -p:RunAOTCompilation=false
+
+      - name: Verify APK Output
+        shell: pwsh
+        run: |
+          $apks = Get-ChildItem -Recurse -Filter "*-Signed.apk" -Path "bin/Debug"
+          if ($apks.Count -eq 0) {
+            Write-Error "No signed Debug APK generated."
+            exit 1
+          }
+          $apks | ForEach-Object { Write-Host "Generated APK: $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ARC_NULL-Precinct9-Android-DEBUG-APK
+          path: bin/Debug/**/*-Signed.apk
+          if-no-files-found: error
