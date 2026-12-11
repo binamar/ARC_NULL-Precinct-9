@@ -24,8 +24,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <TrimmerRootAssembly Include="MonoGame.Framework" />
-    <TrimmerRootAssembly Include="SkiaSharp" />
+    <TrimmerRootAssembly Include="MonoGame.Framework" RootMode="All" />
+    <TrimmerRootAssembly Include="SkiaSharp" RootMode="All" />
   </ItemGroup>
 
   <ItemGroup>
