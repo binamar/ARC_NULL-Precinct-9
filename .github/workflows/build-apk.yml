@@ -17,15 +17,21 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup .NET 9 SDK
-        uses: actions/setup-dotnet@v4
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
+
+      - name: Verify Pinned .NET SDK
+        run: dotnet --version
 
       - name: Install .NET Android Workload
         run: dotnet workload install android
+
+      - name: Restore Local .NET Tools (MGCB)
+        run: dotnet tool restore
 
       - name: Restore NuGet Packages
         run: dotnet restore ${{ env.PROJECT_PATH }}
@@ -34,7 +40,7 @@ jobs:
         run: >
           dotnet publish ${{ env.PROJECT_PATH }}
           -c ${{ env.BUILD_CONFIGURATION }}
-          -f net9.0-android
+          -f net10.0-android
           -p:AndroidPackageFormat=apk
           -p:AndroidUseSharedRuntime=false
           -p:EmbedAssembliesIntoApk=true
@@ -50,7 +56,7 @@ jobs:
           $apks | ForEach-Object { Write-Host "Generated APK: $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ARC_NULL-Precinct9-Android-APK
           path: |
