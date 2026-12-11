@@ -1,3 +1,4 @@
+using ArcNull.Audio;
 using ArcNull.Graphics;
 
 namespace ArcNull.Narrative;
@@ -47,6 +48,8 @@ public sealed class StoryNode
     public float BarrierAlert { get; init; }
     public bool TriggerFlash { get; init; }
     public bool TriggerBarrierZapSfx { get; init; }
+    public CharacterSfxKind? TriggerCharacterSfx { get; init; }
+    public CharacterId? SpotlightMotifCharacter { get; init; }
     public int? SuggestedTrackIndex { get; init; }
 
     public string SpeakerName { get; init; } = string.Empty;

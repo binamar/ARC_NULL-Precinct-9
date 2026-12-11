@@ -56,6 +56,11 @@ public sealed class ArcNullGame : Game
     private bool _firstDrawLogged;
     private string _fallbackBanner = string.Empty;
 
+    private float _leftAnchorX = 350f;
+    private float _centerAnchorX = 960f;
+    private float _rightAnchorX = 1570f;
+    private float _holoAnchorX = 810f;
+
     public ArcNullGame()
     {
         _graphics = new GraphicsDeviceManager(this)
@@ -219,6 +224,11 @@ public sealed class ArcNullGame : Game
             _audioEngine?.PlaySfx(SfxKind.BarrierZap);
         }
 
+        if (node.TriggerCharacterSfx.HasValue)
+        {
+            _audioEngine?.PlayCharacterSfx(node.TriggerCharacterSfx.Value);
+        }
+
         if (node.SuggestedTrackIndex.HasValue && _audioEngine != null)
         {
             _audioEngine.SelectTrack(node.SuggestedTrackIndex.Value);
@@ -246,6 +256,7 @@ public sealed class ArcNullGame : Game
             _flags[node.SetFlag] = true;
         }
 
+        CharacterId? autoEntranceMotif = null;
         foreach (StageDirective dir in node.StageDirectives)
         {
             CharacterMotionState state = _stageSlots[dir.Slot];
@@ -258,13 +269,28 @@ public sealed class ArcNullGame : Game
 
             if (dir.Character.HasValue)
             {
+                bool isNewEntrance = !state.Visible || state.Character != dir.Character.Value;
                 state.Character = dir.Character.Value;
                 state.Pose = dir.Pose;
                 state.Visible = true;
                 state.TargetAlpha = 1f;
                 if (state.Alpha < 0.05f) state.Alpha = 0.05f;
                 state.TriggerCue(dir.Cue, dir.Slot);
+
+                if (isNewEntrance && dir.Cue == MotionCue.EnterSlide && !autoEntranceMotif.HasValue)
+                {
+                    autoEntranceMotif = dir.Character.Value;
+                }
             }
+        }
+
+        if (node.SpotlightMotifCharacter.HasValue)
+        {
+            _audioEngine?.PlayCharacterSpotlightMotif(node.SpotlightMotifCharacter.Value);
+        }
+        else if (autoEntranceMotif.HasValue)
+        {
+            _audioEngine?.PlayCharacterSpotlightMotif(autoEntranceMotif.Value);
         }
 
         foreach (CharacterMotionState slot in _stageSlots.Values)
@@ -301,6 +327,8 @@ public sealed class ArcNullGame : Game
                 slot.Update(dt, slot.IsSpeaking ? 1.25f : 0.85f);
             }
 
+            UpdateStageAnchors(dt);
+
             int totalChars = _wrappedDialogue.Length;
             bool typingComplete = _visibleChars >= totalChars;
 
@@ -315,14 +343,8 @@ public sealed class ArcNullGame : Game
                     if (_blipAccumulator > 0.065f)
                     {
                         _blipAccumulator = 0f;
-                        float pitch = _currentNode.SpeakerId switch
-                        {
-                            CharacterId.Bit => 0.24f,
-                            CharacterId.OfficerLyra => 0.14f,
-                            CharacterId.Bram => -0.26f,
-                            _ => -0.05f
-                        };
-                        _audioEngine?.PlaySfx(SfxKind.DialogueBlip, pitch);
+                        float pitchJitter = MathF.Sin(_elapsed * 31f) * 0.045f;
+                        _audioEngine?.PlayCharacterBlip(_currentNode.SpeakerId, pitchJitter);
                     }
                 }
                 typingComplete = _visibleChars >= totalChars;
@@ -472,6 +494,7 @@ public sealed class ArcNullGame : Game
                 _backlog,
                 _audioEngine!,
                 _saveSystem,
+                _characterAtlases,
                 _input,
                 _fallbackBanner);
             _spriteBatch.End();
@@ -491,11 +514,58 @@ public sealed class ArcNullGame : Game
         }
     }
 
+    private void UpdateStageAnchors(float dt)
+    {
+        bool centerActive = _stageSlots[StageSlot.Center].Visible && _stageSlots[StageSlot.Center].TargetAlpha > 0.05f;
+        bool rightActive = _stageSlots[StageSlot.Right].Visible && _stageSlots[StageSlot.Right].TargetAlpha > 0.05f;
+        bool holoActive = _stageSlots[StageSlot.PhoneHolo].Visible && _stageSlots[StageSlot.PhoneHolo].TargetAlpha > 0.05f;
+
+        float targetLeft = 350f;
+        float targetCenter = 960f;
+        float targetRight = 1570f;
+        float targetHolo = 810f;
+
+        if (holoActive)
+        {
+            if (centerActive && rightActive)
+            {
+                // All 4 characters on screen: dedicate open left-center pocket strictly to Bit's handset link
+                targetLeft = 250f;
+                targetHolo = 496f;
+                targetCenter = 1090f;
+                targetRight = 1630f;
+            }
+            else if (!centerActive && rightActive)
+            {
+                targetLeft = 340f;
+                targetHolo = 810f;
+                targetRight = 1580f;
+            }
+            else if (centerActive && !rightActive)
+            {
+                targetLeft = 340f;
+                targetCenter = 960f;
+                targetHolo = 1440f;
+            }
+            else
+            {
+                targetLeft = 430f;
+                targetHolo = 1140f;
+            }
+        }
+
+        float lerpSpeed = MathF.Min(1f, dt * 8f);
+        _leftAnchorX = MathHelper.Lerp(_leftAnchorX, targetLeft, lerpSpeed);
+        _centerAnchorX = MathHelper.Lerp(_centerAnchorX, targetCenter, lerpSpeed);
+        _rightAnchorX = MathHelper.Lerp(_rightAnchorX, targetRight, lerpSpeed);
+        _holoAnchorX = MathHelper.Lerp(_holoAnchorX, targetHolo, lerpSpeed);
+    }
+
     private void DrawStageCharacters(SpriteBatch sb, Vector2 cameraShake)
     {
-        DrawCharacterSlot(sb, StageSlot.Left, new Vector2(350f, 825f), 1.06f, SpriteEffects.None, cameraShake);
-        DrawCharacterSlot(sb, StageSlot.Center, new Vector2(945f, 835f), 1.08f, SpriteEffects.None, cameraShake);
-        DrawCharacterSlot(sb, StageSlot.Right, new Vector2(1545f, 825f), 1.06f, SpriteEffects.FlipHorizontally, cameraShake);
+        DrawCharacterSlot(sb, StageSlot.Left, new Vector2(_leftAnchorX, 832f), 0.96f, SpriteEffects.None, cameraShake);
+        DrawCharacterSlot(sb, StageSlot.Center, new Vector2(_centerAnchorX, 836f), 0.98f, SpriteEffects.None, cameraShake);
+        DrawCharacterSlot(sb, StageSlot.Right, new Vector2(_rightAnchorX, 832f), 0.96f, SpriteEffects.FlipHorizontally, cameraShake);
         DrawPhoneHologramOverlay(sb, cameraShake);
     }
 
@@ -514,7 +584,7 @@ public sealed class ArcNullGame : Game
             anchor.X + state.OffsetX + state.RecoilOffset + shakeX + cameraShake.X,
             anchor.Y + bobY + cameraShake.Y);
 
-        Color tint = (state.IsSpeaking ? Color.White : new Color(168, 178, 198)) * state.Alpha;
+        Color tint = (state.IsSpeaking ? Color.White : new Color(172, 182, 202)) * state.Alpha;
         Vector2 origin = new(CharacterAtlas.CellWidth * 0.5f, CharacterAtlas.CellHeight);
 
         sb.Draw(
@@ -538,13 +608,21 @@ public sealed class ArcNullGame : Game
         CharacterAtlas atlas = _characterAtlases.Get(state.Character.Value);
         Rectangle src = atlas.GetSourceRect(state.Pose);
 
-        int fx = 550 + (int)(state.OffsetX * 0.3f + cameraShake.X);
-        int fy = 148 + (int)(MathF.Sin(state.BreathPhase * 1.4f) * 6f + cameraShake.Y);
-        var frameRect = new Rectangle(fx, fy, 330, 420);
+        bool compact = _stageSlots[StageSlot.Center].Visible && _stageSlots[StageSlot.Center].TargetAlpha > 0.05f
+                    && _stageSlots[StageSlot.Right].Visible && _stageSlots[StageSlot.Right].TargetAlpha > 0.05f;
 
-        float flicker = 0.88f + 0.12f * MathF.Sin(_elapsed * 24f);
-        Color frameColor = new Color(10, 42, 52, 196) * state.Alpha;
-        Color borderCol = new Color(80, 255, 196) * state.Alpha * flicker;
+        int frameW = compact ? 280 : 300;
+        int imgW = frameW - 28;
+        int imgH = (int)(imgW * 1.2f); // Exact 640:768 (5:6) aspect ratio
+        int frameH = imgH + 58;
+
+        int fx = (int)_holoAnchorX + (int)(state.OffsetX * 0.25f + cameraShake.X);
+        int fy = (compact ? 156 : 146) + (int)(MathF.Sin(state.BreathPhase * 1.4f) * 6f + cameraShake.Y);
+        var frameRect = new Rectangle(fx, fy, frameW, frameH);
+
+        float flicker = 0.90f + 0.10f * MathF.Sin(_elapsed * 24f);
+        Color frameColor = new Color(8, 34, 46, 208) * state.Alpha;
+        Color borderCol = (state.IsSpeaking ? new Color(96, 255, 212) : new Color(56, 204, 176)) * state.Alpha * flicker;
 
         sb.Draw(_pixel, frameRect, frameColor);
         sb.Draw(_pixel, new Rectangle(frameRect.X, frameRect.Y, frameRect.Width, 3), borderCol);
@@ -552,9 +630,15 @@ public sealed class ArcNullGame : Game
         sb.Draw(_pixel, new Rectangle(frameRect.X, frameRect.Y, 3, frameRect.Height), borderCol);
         sb.Draw(_pixel, new Rectangle(frameRect.Right - 3, frameRect.Y, 3, frameRect.Height), borderCol);
 
-        _titleFont.DrawText(sb, "BIT // HANDSET LINK", new Vector2(fx + 14, fy + 10), borderCol, 0.50f);
+        // Sleek glowing corner brackets
+        sb.Draw(_pixel, new Rectangle(frameRect.X - 3, frameRect.Y - 3, 22, 5), borderCol);
+        sb.Draw(_pixel, new Rectangle(frameRect.Right - 19, frameRect.Y - 3, 22, 5), borderCol);
+        sb.Draw(_pixel, new Rectangle(frameRect.X - 3, frameRect.Bottom - 2, 22, 5), borderCol);
+        sb.Draw(_pixel, new Rectangle(frameRect.Right - 19, frameRect.Bottom - 2, 22, 5), borderCol);
 
-        var destRect = new Rectangle(fx + 18, fy + 48, 294, 368);
+        _titleFont.DrawText(sb, "BIT // HANDSET LINK", new Vector2(fx + 14, fy + 10), borderCol, 0.48f);
+
+        var destRect = new Rectangle(fx + 14, fy + 44, imgW, imgH);
         sb.Draw(atlas.AtlasTexture, destRect, src, Color.White * state.Alpha * flicker);
     }
 

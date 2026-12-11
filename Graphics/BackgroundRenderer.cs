@@ -318,9 +318,41 @@ public sealed class BackgroundRenderer : IDisposable
         SkiaTextureFactory.DrawCelPoly(canvas, new[] { new SKPoint(720, 680), new SKPoint(740, 160), new SKPoint(1040, 120), new SKPoint(1080, 680) }, bldgMid, bldgDark, 3f);
         SkiaTextureFactory.DrawCelPoly(canvas, new[] { new SKPoint(1380, 680), new SKPoint(1410, 70), new SKPoint(1920, 110), new SKPoint(1920, 680) }, bldgDark, new SKColor(8, 13, 24), 3f);
 
-        // Glowing cyberpunk signage
-        SkiaTextureFactory.DrawCelRoundedRect(canvas, new SKRect(310, 180, 490, 246), 8, 8, new SKColor(16, 46, 66), new SKColor(0, 224, 255), 3.5f);
-        SkiaTextureFactory.DrawCelRoundedRect(canvas, new SKRect(1480, 210, 1740, 286), 8, 8, new SKColor(62, 28, 22), new SKColor(255, 162, 54), 3.5f);
+        // Integrated architectural skyline windows (subtle background depth)
+        using var winCyan = SkiaTextureFactory.CreateFillPaint(new SKColor(0, 195, 230, 62));
+        using var winAmber = SkiaTextureFactory.CreateFillPaint(new SKColor(255, 165, 68, 56));
+        for (int wy = 140; wy < 560; wy += 48)
+        {
+            for (int wx = 310; wx < 500; wx += 44)
+            {
+                if (((wx + wy) / 7) % 3 != 0)
+                    canvas.DrawRect(wx, wy, 20, 12, winCyan);
+            }
+            for (int wx = 1450; wx < 1850; wx += 52)
+            {
+                if (((wx * 3 + wy) / 11) % 3 != 0)
+                    canvas.DrawRect(wx, wy, 22, 12, winAmber);
+            }
+        }
+
+        // Mounted architectural precinct signage (integrated onto tower facades, not empty floating pills)
+        using var signType = SKTypeface.FromFamilyName("sans-serif", SKFontStyleWeight.Bold, SKFontStyleWidth.Condensed, SKFontStyleSlant.Upright);
+        using var signFont = new SKFont(signType ?? SKTypeface.Default, 22f);
+        using var signCyanText = SkiaTextureFactory.CreateFillPaint(new SKColor(120, 240, 255, 190));
+        using var signAmberText = SkiaTextureFactory.CreateFillPaint(new SKColor(255, 196, 110, 185));
+
+        // Left tower vertical bracket sign
+        using var strutPaint = SkiaTextureFactory.CreateInkPaint(3f, new SKColor(28, 42, 66));
+        canvas.DrawLine(250, 232, 278, 232, strutPaint);
+        canvas.DrawLine(250, 268, 278, 268, strutPaint);
+        SkiaTextureFactory.DrawCelRoundedRect(canvas, new SKRect(104, 218, 254, 274), 4, 4, new SKColor(10, 26, 44, 215), new SKColor(0, 190, 225, 175), 2.5f);
+        canvas.DrawText("WARD 04", 122, 254, SKTextAlign.Left, signFont, signCyanText);
+
+        // Right tower mounted dock sign
+        canvas.DrawLine(1760, 185, 1805, 185, strutPaint);
+        canvas.DrawLine(1760, 225, 1805, 225, strutPaint);
+        SkiaTextureFactory.DrawCelRoundedRect(canvas, new SKRect(1600, 172, 1764, 228), 4, 4, new SKColor(38, 18, 16, 215), new SKColor(235, 148, 52, 175), 2.5f);
+        canvas.DrawText("PIER 09", 1624, 208, SKTextAlign.Left, signFont, signAmberText);
 
         // Wet harbor street asphalt
         using (var groundPaint = new SKPaint

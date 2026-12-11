@@ -1,3 +1,4 @@
+using ArcNull.Audio;
 using ArcNull.Graphics;
 
 namespace ArcNull.Narrative;
@@ -70,6 +71,8 @@ public static class PrologueDemoScript
             Scene = BackgroundSceneId.PrecinctHarborGate,
             BarrierStrength = 0.90f,
             SuggestedTrackIndex = 0,
+            TriggerCharacterSfx = CharacterSfxKind.LyraTaserCrackle,
+            SpotlightMotifCharacter = CharacterId.OfficerLyra,
             SpeakerName = "Officer Lyra",
             SpeakerId = CharacterId.OfficerLyra,
             Text = "Step behind the blue line, Vance. My arc-taser has been humming since the courier tripped the alarm, and I am not filing another charred-coat report tonight.",
@@ -89,6 +92,8 @@ public static class PrologueDemoScript
             LocationName = "Precinct 9 Harbor — Ward Gate 04",
             Scene = BackgroundSceneId.PrecinctHarborGate,
             BarrierStrength = 0.90f,
+            TriggerCharacterSfx = CharacterSfxKind.BitHoloBuzz,
+            SpotlightMotifCharacter = CharacterId.Bit,
             SpeakerName = "Bit",
             SpeakerId = CharacterId.Bit,
             Text = "She's bluffing, Kael. Battery indicator on her baton is at eleven percent. Though—oof—that pylon behind her is throwing enough null-static to make my projection itch.",
@@ -129,6 +134,8 @@ public static class PrologueDemoScript
             LocationName = "Precinct 9 Harbor — Ward Gate 04",
             Scene = BackgroundSceneId.PrecinctHarborGate,
             BarrierStrength = 0.88f,
+            TriggerCharacterSfx = CharacterSfxKind.BramCharmHum,
+            SpotlightMotifCharacter = CharacterId.Bram,
             SpeakerName = "Bram",
             SpeakerId = CharacterId.Bram,
             Text = "Don't look at me with that scanner eye, copper. My hospital charm's already wheezing just sitting ten paces from your blue pole. If I tried a blink-spell, my ribs would snap back to three meters.",
@@ -210,6 +217,7 @@ public static class PrologueDemoScript
             Scene = BackgroundSceneId.PrecinctHarborGate,
             BarrierStrength = 0.85f,
             SuggestedTrackIndex = 3,
+            TriggerCharacterSfx = CharacterSfxKind.KaelCyberScan,
             SpeakerName = "Kael Vance",
             SpeakerId = CharacterId.KaelVance,
             Text = "Look under the cage floor, Lyra. The padlock didn't budge because nobody used the door. Fresh copper shavings on the storm grate—sheared clean by cold steel.",
@@ -290,6 +298,7 @@ public static class PrologueDemoScript
             BarrierAlert = 0.75f,
             TriggerFlash = true,
             TriggerBarrierZapSfx = true,
+            SpotlightMotifCharacter = CharacterId.KaelVance,
             SuggestedTrackIndex = 5,
             SpeakerName = "Kael Vance",
             SpeakerId = CharacterId.KaelVance,

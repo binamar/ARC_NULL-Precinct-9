@@ -13,7 +13,8 @@ public enum ActiveModal
     Dossier = 1,
     SaveLoad = 2,
     Backlog = 3,
-    AudioMixer = 4
+    AudioMixer = 4,
+    CastGallery = 5
 }
 
 public sealed class InvestigationHud
@@ -27,15 +28,19 @@ public sealed class InvestigationHud
     public string ToastMessage { get; private set; } = string.Empty;
     private float _toastTimer;
 
+    private CharacterId _galleryCharacter = CharacterId.KaelVance;
+    private CharacterPose _galleryPose = CharacterPose.Idle;
+
     // Top bar rects (1920x1080 virtual space)
-    private readonly Rectangle _musicToggleRect = new(820, 22, 118, 56);
-    private readonly Rectangle _prevTrackRect = new(946, 22, 56, 56);
-    private readonly Rectangle _trackTitleRect = new(1008, 22, 340, 56);
-    private readonly Rectangle _nextTrackRect = new(1354, 22, 56, 56);
-    private readonly Rectangle _mixerBtnRect = new(1418, 22, 92, 56);
-    private readonly Rectangle _dossierBtnRect = new(1522, 22, 134, 56);
-    private readonly Rectangle _logBtnRect = new(1664, 22, 96, 56);
-    private readonly Rectangle _saveBtnRect = new(1768, 22, 112, 56);
+    private readonly Rectangle _musicToggleRect = new(760, 22, 110, 56);
+    private readonly Rectangle _prevTrackRect = new(876, 22, 48, 56);
+    private readonly Rectangle _trackTitleRect = new(930, 22, 292, 56);
+    private readonly Rectangle _nextTrackRect = new(1228, 22, 48, 56);
+    private readonly Rectangle _mixerBtnRect = new(1284, 22, 86, 56);
+    private readonly Rectangle _castBtnRect = new(1382, 22, 104, 56);
+    private readonly Rectangle _dossierBtnRect = new(1494, 22, 140, 56);
+    private readonly Rectangle _logBtnRect = new(1642, 22, 104, 56);
+    private readonly Rectangle _saveBtnRect = new(1754, 22, 116, 56);
 
     // Dialogue & action rects
     private readonly Rectangle _dialogueBoxRect = new(44, 748, 1832, 304);
@@ -110,6 +115,12 @@ public sealed class InvestigationHud
         {
             audio.PlaySfx(SfxKind.UiClick);
             Modal = Modal == ActiveModal.AudioMixer ? ActiveModal.None : ActiveModal.AudioMixer;
+            return;
+        }
+        if (input.TappedInside(_castBtnRect))
+        {
+            audio.PlaySfx(SfxKind.UiClick);
+            Modal = Modal == ActiveModal.CastGallery ? ActiveModal.None : ActiveModal.CastGallery;
             return;
         }
         if (input.TappedInside(_dossierBtnRect))
@@ -210,6 +221,53 @@ public sealed class InvestigationHud
                     }
                 }
             }
+            else if (Modal == ActiveModal.CastGallery)
+            {
+                for (int i = 0; i < 7; i++)
+                {
+                    var charBtn = new Rectangle(160, 216 + i * 96, 420, 82);
+                    if (input.TappedInside(charBtn))
+                    {
+                        _galleryCharacter = (CharacterId)i;
+                        audio.PlayCharacterBlip(_galleryCharacter);
+                        return;
+                    }
+                }
+
+                for (int p = 0; p < 6; p++)
+                {
+                    int col = p % 2;
+                    int row = p / 2;
+                    var poseBtn = new Rectangle(1176 + col * 298, 264 + row * 84, 284, 68);
+                    if (input.TappedInside(poseBtn))
+                    {
+                        _galleryPose = (CharacterPose)p;
+                        audio.PlaySfx(SfxKind.UiClick);
+                        return;
+                    }
+                }
+
+                if (input.TappedInside(new Rectangle(1176, 584, 582, 74)))
+                {
+                    audio.PlayCharacterBlip(_galleryCharacter);
+                    ShowToast($"Voice Blip: {GetCharacterLabel(_galleryCharacter)}");
+                    return;
+                }
+                if (input.TappedInside(new Rectangle(1176, 674, 582, 74)))
+                {
+                    CharacterSfxKind sfxKind = GetPrimarySfxForCharacter(_galleryCharacter);
+                    audio.PlayCharacterSfx(sfxKind);
+                    ShowToast($"SFX: {sfxKind}");
+                    return;
+                }
+                if (input.TappedInside(new Rectangle(1176, 764, 582, 74)))
+                {
+                    audio.MusicEnabled = true;
+                    audio.PlayCharacterSpotlightMotif(_galleryCharacter);
+                    ShowToast($"Spotlight Motif: {GetCharacterLabel(_galleryCharacter)}");
+                    return;
+                }
+            }
             return;
         }
 
@@ -275,6 +333,7 @@ public sealed class InvestigationHud
         IReadOnlyList<(string Speaker, string Text)> backlog,
         ProceduralAudioEngine audio,
         SaveSystem saveSystem,
+        CharacterAtlasManager? characterAtlases,
         InputManager input,
         string? fallbackBanner = null)
     {
@@ -288,7 +347,7 @@ public sealed class InvestigationHud
 
         if (Modal != ActiveModal.None)
         {
-            DrawModal(sb, collectedEvidence, unlockedRules, evidenceCatalog, rulesCatalog, backlog, audio, saveSystem, input);
+            DrawModal(sb, collectedEvidence, unlockedRules, evidenceCatalog, rulesCatalog, backlog, audio, saveSystem, characterAtlases, input);
         }
 
         if (!string.IsNullOrEmpty(ToastMessage))
@@ -309,24 +368,25 @@ public sealed class InvestigationHud
         DrawCelPanel(sb, new Rectangle(36, 16, 1848, 68), new Color(11, 17, 30, 224), new Color(0, 212, 245), 2);
 
         // Location badge
-        _titleFont.DrawText(sb, node.LocationName.ToUpperInvariant(), new Vector2(56, 31), new Color(0, 228, 255), 0.72f);
+        _titleFont.DrawText(sb, node.LocationName.ToUpperInvariant(), new Vector2(54, 33), new Color(0, 228, 255), 0.62f);
 
         // Music controls
         Color musicFill = audio.MusicEnabled ? new Color(16, 62, 74) : new Color(46, 28, 36);
         Color musicBorder = audio.MusicEnabled ? new Color(80, 255, 196) : new Color(255, 110, 96);
-        DrawButton(sb, _musicToggleRect, audio.MusicEnabled ? "MUS:ON" : "MUS:OFF", musicFill, musicBorder, input.IsHovering(_musicToggleRect), 0.62f);
-        DrawButton(sb, _prevTrackRect, "<", new Color(20, 30, 48), new Color(0, 212, 245), input.IsHovering(_prevTrackRect), 0.72f);
+        DrawButton(sb, _musicToggleRect, audio.MusicEnabled ? "MUS:ON" : "MUS:OFF", musicFill, musicBorder, input.IsHovering(_musicToggleRect), 0.56f);
+        DrawButton(sb, _prevTrackRect, "<", new Color(20, 30, 48), new Color(0, 212, 245), input.IsHovering(_prevTrackRect), 0.70f);
 
         DrawCelPanel(sb, _trackTitleRect, new Color(14, 22, 36), new Color(64, 116, 148), 2);
-        _bodyFont.DrawText(sb, audio.CurrentTrack.Title, new Vector2(_trackTitleRect.X + 14, _trackTitleRect.Y + 14), new Color(224, 246, 255), 0.64f);
+        _bodyFont.DrawText(sb, audio.CurrentTrack.Title, new Vector2(_trackTitleRect.X + 12, _trackTitleRect.Y + 16), new Color(224, 246, 255), 0.56f);
 
-        DrawButton(sb, _nextTrackRect, ">", new Color(20, 30, 48), new Color(0, 212, 245), input.IsHovering(_nextTrackRect), 0.72f);
-        DrawButton(sb, _mixerBtnRect, "MIX", new Color(24, 34, 54), new Color(172, 128, 255), input.IsHovering(_mixerBtnRect), 0.64f);
+        DrawButton(sb, _nextTrackRect, ">", new Color(20, 30, 48), new Color(0, 212, 245), input.IsHovering(_nextTrackRect), 0.70f);
+        DrawButton(sb, _mixerBtnRect, "MIX", new Color(24, 34, 54), new Color(172, 128, 255), input.IsHovering(_mixerBtnRect), 0.58f);
 
-        // Investigation tabs
-        DrawButton(sb, _dossierBtnRect, $"CASE ({evidenceCount})", new Color(34, 28, 18), new Color(255, 178, 56), input.IsHovering(_dossierBtnRect), 0.64f);
-        DrawButton(sb, _logBtnRect, "LOG", new Color(20, 30, 48), new Color(110, 175, 220), input.IsHovering(_logBtnRect), 0.64f);
-        DrawButton(sb, _saveBtnRect, "SAVE", new Color(20, 30, 48), new Color(110, 175, 220), input.IsHovering(_saveBtnRect), 0.64f);
+        // Cast & Investigation tabs
+        DrawButton(sb, _castBtnRect, "CAST", new Color(18, 42, 62), new Color(0, 224, 255), input.IsHovering(_castBtnRect) || Modal == ActiveModal.CastGallery, 0.58f);
+        DrawButton(sb, _dossierBtnRect, $"CASE ({evidenceCount})", new Color(34, 28, 18), new Color(255, 178, 56), input.IsHovering(_dossierBtnRect) || Modal == ActiveModal.Dossier, 0.58f);
+        DrawButton(sb, _logBtnRect, "LOG", new Color(20, 30, 48), new Color(110, 175, 220), input.IsHovering(_logBtnRect) || Modal == ActiveModal.Backlog, 0.58f);
+        DrawButton(sb, _saveBtnRect, "SAVE", new Color(20, 30, 48), new Color(110, 175, 220), input.IsHovering(_saveBtnRect) || Modal == ActiveModal.SaveLoad, 0.58f);
     }
 
     private void DrawDialoguePanel(
@@ -338,14 +398,7 @@ public sealed class InvestigationHud
         ProceduralAudioEngine audio,
         InputManager input)
     {
-        Color accent = node.SpeakerId switch
-        {
-            CharacterId.KaelVance => new Color(0, 224, 255),
-            CharacterId.Bit => new Color(80, 255, 196),
-            CharacterId.OfficerLyra => new Color(255, 178, 56),
-            CharacterId.Bram => new Color(235, 118, 86),
-            _ => new Color(172, 128, 255)
-        };
+        Color accent = GetCharacterAccent(node.SpeakerId);
 
         DrawCelPanel(sb, _dialogueBoxRect, new Color(10, 15, 27, 236), accent, 3);
 
@@ -418,6 +471,7 @@ public sealed class InvestigationHud
         IReadOnlyList<(string Speaker, string Text)> backlog,
         ProceduralAudioEngine audio,
         SaveSystem saveSystem,
+        CharacterAtlasManager? characterAtlases,
         InputManager input)
     {
         sb.Draw(_pixel, new Rectangle(0, 0, ViewportScaler.VirtualWidth, ViewportScaler.VirtualHeight), new Color(4, 8, 16, 195));
@@ -431,9 +485,10 @@ public sealed class InvestigationHud
             ActiveModal.SaveLoad => "ENCRYPTED CASE STORAGE // SAVE & LOAD",
             ActiveModal.Backlog => "INVESTIGATION TRANSCRIPT LOG",
             ActiveModal.AudioMixer => "PROCEDURAL SYNTH ENGINE // 8-TRACK JUKEBOX",
+            ActiveModal.CastGallery => "PRECINCT 9 CAST // CONCEPT A SPRITES & AUDIO",
             _ => ""
         };
-        _titleFont.DrawText(sb, header, new Vector2(162, 134), new Color(0, 228, 255), 0.92f);
+        _titleFont.DrawText(sb, header, new Vector2(162, 134), new Color(0, 228, 255), 0.90f);
         DrawButton(sb, _modalCloseRect, "CLOSE", new Color(56, 24, 32), new Color(255, 110, 96), input.IsHovering(_modalCloseRect), 0.68f);
 
         if (Modal == ActiveModal.Dossier)
@@ -538,6 +593,67 @@ public sealed class InvestigationHud
                     0.68f);
             }
         }
+        else if (Modal == ActiveModal.CastGallery)
+        {
+            // Left Column: 7 Core Characters
+            for (int i = 0; i < 7; i++)
+            {
+                var cid = (CharacterId)i;
+                bool selected = cid == _galleryCharacter;
+                Color accent = GetCharacterAccent(cid);
+                var rect = new Rectangle(160, 216 + i * 96, 420, 82);
+                DrawButton(
+                    sb,
+                    rect,
+                    GetCharacterLabel(cid),
+                    selected ? Color.Lerp(new Color(18, 28, 46), accent, 0.28f) : new Color(18, 26, 42),
+                    selected ? accent : new Color(64, 92, 122),
+                    selected,
+                    0.66f);
+            }
+
+            // Center Column: High-Detail Cel Portrait Preview
+            Color selAccent = GetCharacterAccent(_galleryCharacter);
+            var previewBox = new Rectangle(616, 216, 520, 716);
+            DrawCelPanel(sb, previewBox, new Color(8, 13, 24), selAccent, 2);
+
+            if (characterAtlases != null)
+            {
+                CharacterAtlas atlas = characterAtlases.Get(_galleryCharacter);
+                Rectangle src = atlas.GetSourceRect(_galleryPose);
+                var dest = new Rectangle(646, 232, 460, 552);
+                sb.Draw(atlas.AtlasTexture, dest, src, Color.White);
+            }
+
+            string bio = _bodyFont.WrapText(GetCharacterTagline(_galleryCharacter), 476, 0.62f);
+            _bodyFont.DrawText(sb, bio, new Vector2(638, 804), new Color(218, 234, 248), 0.62f);
+
+            // Right Column: 6 Poses + Batch 2 Audio Triggers
+            _titleFont.DrawText(sb, "POSE SHEET (6)", new Vector2(1176, 218), selAccent, 0.72f);
+            for (int p = 0; p < 6; p++)
+            {
+                int col = p % 2;
+                int row = p / 2;
+                var poseVal = (CharacterPose)p;
+                bool activePose = poseVal == _galleryPose;
+                var poseRect = new Rectangle(1176 + col * 298, 264 + row * 84, 284, 68);
+                DrawButton(
+                    sb,
+                    poseRect,
+                    poseVal.ToString().ToUpperInvariant(),
+                    activePose ? Color.Lerp(new Color(18, 28, 46), selAccent, 0.25f) : new Color(18, 26, 42),
+                    activePose ? selAccent : new Color(72, 108, 138),
+                    activePose,
+                    0.64f);
+            }
+
+            _titleFont.DrawText(sb, "CHARACTER AUDIO PROFILE", new Vector2(1176, 536), new Color(80, 255, 196), 0.70f);
+            DrawButton(sb, new Rectangle(1176, 584, 582, 74), "TEST VOICE BLIP", new Color(20, 34, 54), selAccent, input.IsHovering(new Rectangle(1176, 584, 582, 74)), 0.66f);
+            DrawButton(sb, new Rectangle(1176, 674, 582, 74), $"PLAY SFX: {GetPrimarySfxForCharacter(_galleryCharacter)}", new Color(28, 32, 52), new Color(255, 178, 56), input.IsHovering(new Rectangle(1176, 674, 582, 74)), 0.62f);
+            DrawButton(sb, new Rectangle(1176, 764, 582, 74), "PLAY SPOTLIGHT OST MOTIF", new Color(18, 48, 56), new Color(80, 255, 196), input.IsHovering(new Rectangle(1176, 764, 582, 74)), 0.64f);
+
+            _bodyFont.DrawText(sb, "Motifs layer smoothly over the active music track.", new Vector2(1176, 864), new Color(168, 198, 220), 0.60f);
+        }
     }
 
     private void DrawToast(SpriteBatch sb, string message)
@@ -590,4 +706,52 @@ public sealed class InvestigationHud
         }
         return true;
     }
+
+    private static Color GetCharacterAccent(CharacterId? id) => id switch
+    {
+        CharacterId.KaelVance => new Color(0, 224, 255),
+        CharacterId.Bit => new Color(80, 255, 196),
+        CharacterId.OfficerLyra => new Color(255, 178, 56),
+        CharacterId.Bram => new Color(235, 118, 86),
+        CharacterId.Fenris => new Color(172, 128, 255),
+        CharacterId.Ignis => new Color(255, 98, 54),
+        CharacterId.Vex => new Color(224, 192, 106),
+        _ => new Color(172, 128, 255)
+    };
+
+    private static string GetCharacterLabel(CharacterId id) => id switch
+    {
+        CharacterId.KaelVance => "KAEL VANCE (CYBORG)",
+        CharacterId.Bit => "BIT (HOLO-PARTNER)",
+        CharacterId.OfficerLyra => "OFFICER LYRA (ELF)",
+        CharacterId.Bram => "BRAM (GIANT)",
+        CharacterId.Fenris => "FENRIS (WEREWOLF)",
+        CharacterId.Ignis => "IGNIS (DRAGON-KIN)",
+        CharacterId.Vex => "VEX (FALLEN TECH)",
+        _ => id.ToString()
+    };
+
+    private static string GetCharacterTagline(CharacterId id) => id switch
+    {
+        CharacterId.KaelVance => "Precinct 9 Cyborg Detective — cybernetic ocular scanner, right cheek alloy plate, high-collar trench, cyan conduit.",
+        CharacterId.Bit => "Air-gapped digital consciousness — translucent emerald holo-projection, loosened data tie, pixel dissolve.",
+        CharacterId.OfficerLyra => "Tactical Elf Patrol — tapered ears with radio cuff, Precinct badge, crackling arc-taser baton.",
+        CharacterId.Bram => "Outpatient Shrunken Giant — scarred brow, heavy dock coat, Giant Hospital brass & quartz shrinking charm.",
+        CharacterId.Fenris => "Arcane Runic Werewolf — tufted lupine ears, gold slit eyes, floating knuckle hexagram sigils.",
+        CharacterId.Ignis => "Skyline Dragon-Kin — swept obsidian horns, cheek scales, fiber-optic telemetry wings, ember flare.",
+        CharacterId.Vex => "Fallen Angel Tech-Broker — fractured hovering gold-wire halo, layered dark-plum wings, EMP ward lance.",
+        _ => string.Empty
+    };
+
+    private static CharacterSfxKind GetPrimarySfxForCharacter(CharacterId id) => id switch
+    {
+        CharacterId.KaelVance => CharacterSfxKind.KaelPistolDraw,
+        CharacterId.Bit => CharacterSfxKind.BitHoloBuzz,
+        CharacterId.OfficerLyra => CharacterSfxKind.LyraTaserCrackle,
+        CharacterId.Bram => CharacterSfxKind.BramCharmHum,
+        CharacterId.Fenris => CharacterSfxKind.FenrisRuneCast,
+        CharacterId.Ignis => CharacterSfxKind.IgnisWingFlare,
+        CharacterId.Vex => CharacterSfxKind.VexHaloEmp,
+        _ => CharacterSfxKind.KaelCyberScan
+    };
 }
