@@ -1,0 +1,19 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# .NET / MonoGame / Android
+bin/
+obj/
+Content/bin/
+Content/obj/
+.vs/
+*.user
+*.apk
+*.aab
+

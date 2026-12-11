@@ -1,0 +1,6 @@
+{
+  "name": "ARC_NULL: Precinct 9",
+  "description": "Cyberpunk Urban Fantasy Noir Investigation Visual Novel built in C#, MonoGame, and SkiaSharp for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
